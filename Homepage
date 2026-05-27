@@ -1,0 +1,1079 @@
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { motion, useScroll, useTransform, useInView, useMotionValue, useSpring, AnimatePresence } from "framer-motion";
+
+/* ─── GLOBAL STYLES ─────────────────────────────────────────── */
+const G = () => (
+  <style>{`
+    @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,300;0,600;0,700;0,800;0,900;1,700;1,900&family=Barlow:wght@300;400;500&display=swap');
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { background: #080809; color: #e8e8e4; overflow-x: hidden; }
+    .dc { font-family: 'Barlow Condensed', sans-serif; }
+    .db { font-family: 'Barlow', sans-serif; }
+    ::-webkit-scrollbar { width: 2px; }
+    ::-webkit-scrollbar-track { background: #080809; }
+    ::-webkit-scrollbar-thumb { background: #c8f03a; }
+    ::selection { background: rgba(200,240,58,0.3); color:#fff; }
+    .sh { -ms-overflow-style:none; scrollbar-width:none; }
+    .sh::-webkit-scrollbar { display:none; }
+    @keyframes pulse-glow {
+      0%,100% { box-shadow: 0 0 20px rgba(200,240,58,0.3), 0 0 60px rgba(200,240,58,0.1); }
+      50%      { box-shadow: 0 0 40px rgba(200,240,58,0.6), 0 0 100px rgba(200,240,58,0.2); }
+    }
+    @keyframes scanpan {
+      0%   { transform: translateY(-100%); }
+      100% { transform: translateY(100vh); }
+    }
+    .scanwrap { position:fixed; inset:0; z-index:997; pointer-events:none; overflow:hidden; }
+    .scanwrap::after {
+      content:''; position:absolute; top:0; left:0; right:0; height:2px;
+      background: linear-gradient(transparent, rgba(200,240,58,0.025), transparent);
+      animation: scanpan 9s linear infinite;
+    }
+    .vignette { background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,0.88) 100%); }
+    input[type=range] { -webkit-appearance:none; appearance:none; height:3px; border-radius:2px; outline:none; cursor:pointer; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:14px; height:14px; border-radius:50%; background:#c8f03a; cursor:pointer; }
+  `}</style>
+);
+
+/* ─── STABLE STAR POSITIONS (no Math.random in render) ──────── */
+const STARS = Array.from({ length: 55 }, (_, i) => ({
+  cx: ((i * 137.508) % 1440),
+  cy: ((i * 97.3) % 480),
+  r: (i % 3 === 0 ? 1.2 : i % 3 === 1 ? 0.7 : 0.4),
+  dur: 2 + (i % 7) * 0.6,
+  delay: (i % 11) * 0.45,
+  maxOp: 0.15 + (i % 5) * 0.12,
+}));
+
+/* ─── EMERGENCY VEHICLE SVG ─────────────────────────────────── */
+function Vehicle({ flash = false, night = true, ri = 0.5, mx = 0, my = 0 }) {
+  const la = mx * 14;
+  const ly = my * 8;
+  const hx = 50 + la;
+  const hy = 50 + ly;
+  const hx2 = 50 - la;
+  const hy2 = 50 - ly;
+
+  return (
+    <svg viewBox="0 0 1000 520" className="w-full h-full" preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <linearGradient id="vbody" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor={night ? "#1a1a1f" : "#2a2a30"} />
+          <stop offset="70%" stopColor="#0e0e12" />
+          <stop offset="100%" stopColor="#080809" />
+        </linearGradient>
+        <linearGradient id="vroof" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor={night ? "#141418" : "#222228"} />
+          <stop offset="100%" stopColor="#0a0a0c" />
+        </linearGradient>
+        <linearGradient id={`rs`} x1={`${hx}%`} y1={`${hy}%`} x2={`${hx2}%`} y2={`${hy2}%`}>
+          <stop offset="0%"   stopColor="rgba(200,240,58,0)" />
+          <stop offset="30%"  stopColor={`rgba(200,240,58,${ri * 0.28})`} />
+          <stop offset="50%"  stopColor={`rgba(255,255,255,${ri * 0.88})`} />
+          <stop offset="70%"  stopColor={`rgba(200,240,58,${ri * 0.28})`} />
+          <stop offset="100%" stopColor="rgba(200,240,58,0)" />
+        </linearGradient>
+        <radialGradient id="fred" cx="50%" cy="50%" r="50%">
+          <stop offset="0%"   stopColor={flash ? "rgba(255,30,30,0.95)" : "rgba(80,0,0,0.35)"} />
+          <stop offset="100%" stopColor="transparent" />
+        </radialGradient>
+        <radialGradient id="fblu" cx="50%" cy="50%" r="50%">
+          <stop offset="0%"   stopColor={flash ? "rgba(30,80,255,0.95)" : "rgba(0,20,80,0.35)"} />
+          <stop offset="100%" stopColor="transparent" />
+        </radialGradient>
+        <linearGradient id="hbm" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%"   stopColor="rgba(220,230,255,0.65)" />
+          <stop offset="100%" stopColor="rgba(220,230,255,0)" />
+        </linearGradient>
+        <radialGradient id="gglow" cx="50%" cy="0%" r="80%">
+          <stop offset="0%"   stopColor={`rgba(200,240,58,${ri * 0.22})`} />
+          <stop offset="100%" stopColor="transparent" />
+        </radialGradient>
+        <radialGradient id="wrefl" cx="30%" cy="30%" r="70%">
+          <stop offset="0%"   stopColor="rgba(200,220,255,0.14)" />
+          <stop offset="100%" stopColor="rgba(200,220,255,0.04)" />
+        </radialGradient>
+        <filter id="g3"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <filter id="g8"><feGaussianBlur stdDeviation="8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <filter id="g18"><feGaussianBlur stdDeviation="18" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <filter id="blur6"><feGaussianBlur stdDeviation="6"/></filter>
+        <clipPath id="bclip">
+          <path d="M140 380 Q155 310 220 270 Q290 235 400 225 Q500 218 600 220 Q700 222 760 235 Q850 258 890 310 L910 380 Z"/>
+        </clipPath>
+      </defs>
+
+      {/* ground */}
+      <ellipse cx="500" cy="440" rx="420" ry="44" fill="rgba(0,0,0,0.55)" />
+      <ellipse cx="500" cy="430" rx="340" ry="18" fill="url(#gglow)" />
+      <ellipse cx="500" cy="452" rx="375" ry="8"  fill={`rgba(200,240,58,${ri*0.13})`} filter="url(#blur6)" />
+
+      {/* headlight beams */}
+      {night && <>
+        <polygon points="868,308 868,342 1000,278 1000,258" fill="url(#hbm)" opacity="0.3"/>
+        <polygon points="868,332 868,364 1000,372 1000,342" fill="url(#hbm)" opacity="0.15"/>
+      </>}
+
+      {/* flash glow */}
+      {flash && <>
+        <ellipse cx="398" cy="232" rx="115" ry="55" fill="url(#fred)" filter="url(#g18)"/>
+        <ellipse cx="600" cy="232" rx="115" ry="55" fill="url(#fblu)" filter="url(#g18)"/>
+        <ellipse cx="398" cy="440" rx="175" ry="28" fill="rgba(255,30,30,0.1)"  filter="url(#blur6)"/>
+        <ellipse cx="600" cy="440" rx="175" ry="28" fill="rgba(30,80,255,0.1)"  filter="url(#blur6)"/>
+      </>}
+
+      {/* shadow */}
+      <ellipse cx="500" cy="432" rx="338" ry="17" fill="rgba(0,0,0,0.65)" />
+
+      {/* lower body */}
+      <path d="M165 390 Q162 420 180 432 L820 432 Q838 420 835 390 Z" fill="#0d0d10"/>
+
+      {/* main body */}
+      <path d="M140 390 Q155 320 220 275 Q285 238 400 228 Q495 220 600 222 Q700 224 760 238 Q848 262 892 320 L910 390 Z" fill="url(#vbody)"/>
+      <path d="M185 310 Q260 262 400 248 Q520 238 640 242 Q740 248 840 278" stroke="rgba(255,255,255,0.05)" strokeWidth="1" fill="none"/>
+
+      {/* reflective stripe */}
+      <g clipPath="url(#bclip)">
+        <path d="M155 355 L875 355 L875 375 L155 375 Z" fill="rgba(28,28,34,0.85)"/>
+        <path d="M155 355 L875 355 L875 375 L155 375 Z" fill="url(#rs)" filter="url(#g3)"/>
+        <line x1="155" y1="355" x2="875" y2="355" stroke="rgba(200,240,58,0.18)" strokeWidth="0.5"/>
+        <line x1="155" y1="375" x2="875" y2="375" stroke="rgba(200,240,58,0.18)" strokeWidth="0.5"/>
+      </g>
+
+      {/* chevrons rear */}
+      {[0,16,32].map((o,i)=>(
+        <rect key={i} x={155+o*2} y="355" width="13" height="20" fill={`rgba(255,120,30,${ri*(0.55-i*0.1)})`} filter={i===0?"url(#g3)":undefined}/>
+      ))}
+
+      {/* POLICE text */}
+      <rect x="390" y="358" width="220" height="14" fill="rgba(0,0,0,0.45)" rx="1"/>
+      <text x="500" y="369" textAnchor="middle" fill={`rgba(200,240,58,${Math.min(ri*1.4,1)})`}
+        fontSize="9" letterSpacing="6" fontFamily="'Barlow Condensed',sans-serif" fontWeight="700"
+        filter={ri>0.35?"url(#g3)":undefined}>POLICE</text>
+
+      {/* badge */}
+      <circle cx="530" cy="305" r="27" fill="rgba(0,0,0,0.28)" stroke={`rgba(200,240,58,${ri*0.65})`} strokeWidth="0.8"/>
+      <text x="530" y="300" textAnchor="middle" fill={`rgba(200,240,58,${ri*0.75})`} fontSize="7" letterSpacing="1.5" fontFamily="'Barlow Condensed',sans-serif" fontWeight="600">ONSITE</text>
+      <text x="530" y="311" textAnchor="middle" fill={`rgba(255,255,255,${ri*0.45})`} fontSize="5" letterSpacing="2" fontFamily="'Barlow Condensed',sans-serif">DECALS</text>
+
+      {/* door handle highlights */}
+      <rect x="360" y="300" width="36" height="5" rx="2" fill={`rgba(200,240,58,${ri*0.28})`}/>
+      <rect x="604" y="300" width="36" height="5" rx="2" fill={`rgba(200,240,58,${ri*0.28})`}/>
+
+      {/* roof */}
+      <path d="M270 230 Q310 185 380 172 L630 172 Q700 185 740 230 Z" fill="url(#vroof)"/>
+
+      {/* lightbar */}
+      <rect x="340" y="168" width="320" height="16" rx="5" fill="#0f0f14"/>
+      <rect x="342" y="169" width="318" height="14" rx="4" fill="#141419" stroke="rgba(255,255,255,0.07)" strokeWidth="0.5"/>
+      {[0,1,2,3,4,5,6,7].map(i=>{
+        const red=i<4, x=348+i*38;
+        return <g key={i}>
+          <rect x={x} y="171" width="32" height="10" rx="2"
+            fill={flash?(red?"rgba(255,40,40,0.9)":"rgba(30,80,255,0.9)"):(red?"rgba(80,0,0,0.5)":"rgba(0,20,80,0.5)")}/>
+          {flash&&<ellipse cx={x+16} cy="166" rx="20" ry="12"
+            fill={red?"rgba(255,40,40,0.5)":"rgba(30,80,255,0.5)"} filter="url(#g8)"/>}
+        </g>;
+      })}
+
+      {/* windshield */}
+      <path d="M295 230 Q318 192 380 178 L628 178 Q688 192 715 230 Z" fill="#0a1018" opacity="0.93"/>
+      <path d="M300 228 Q322 196 382 182 L624 182 Q682 196 706 228 Z" fill="url(#wrefl)"/>
+      <line x1="295" y1="230" x2="282" y2="268" stroke="rgba(255,255,255,0.05)" strokeWidth="2"/>
+      <line x1="715" y1="230" x2="728" y2="268" stroke="rgba(255,255,255,0.05)" strokeWidth="2"/>
+
+      {/* side windows */}
+      <path d="M282 268 Q285 248 295 238 L390 230 L395 268 Z" fill="#0a1018" opacity="0.88"/>
+      <path d="M395 230 L560 228 L565 268 L395 268 Z" fill="#0a1018" opacity="0.88"/>
+      <path d="M565 228 L660 230 Q670 238 672 248 L672 268 L565 268 Z" fill="#0a1018" opacity="0.88"/>
+      <path d="M300 242 L378 236 L378 240 L300 246 Z" fill="rgba(200,220,255,0.07)"/>
+      <path d="M408 232 L540 230 L540 234 L408 236 Z" fill="rgba(200,220,255,0.05)"/>
+
+      {/* hood sides */}
+      <path d="M715 268 Q760 258 845 278 Q870 290 892 320 L910 390 Q870 380 840 370 L840 295 Q790 278 730 270 Z" fill="#101014"/>
+      <path d="M285 268 Q240 258 155 278 Q130 290 108 320 L90 390 Q130 380 160 370 L160 295 Q210 278 270 270 Z" fill="#101014"/>
+      <path d="M715 268 L730 270 L840 295 L840 310 L720 282 Z" fill={`rgba(200,240,58,${ri*0.13})`}/>
+      <path d="M285 268 L270 270 L160 295 L160 310 L280 282 Z" fill={`rgba(200,240,58,${ri*0.13})`}/>
+
+      {/* headlights */}
+      <path d="M840 280 Q870 285 892 305 L892 328 Q868 322 840 312 Z" fill="#0d1020"/>
+      <path d="M842 282 Q868 287 888 306 L888 324 Q866 318 842 310 Z"
+        fill={night?"rgba(220,230,255,0.85)":"rgba(180,190,220,0.38)"} filter={night?"url(#g8)":undefined}/>
+      <ellipse cx="870" cy="305" rx="12" ry="8" fill="white" opacity={night?0.9:0.45}/>
+      {night&&<ellipse cx="870" cy="305" rx="24" ry="17" fill="rgba(200,220,255,0.38)" filter="url(#g18)"/>}
+      <path d="M160 280 Q130 285 108 305 L108 328 Q132 322 160 312 Z" fill="#0d1020"/>
+      <path d="M158 282 Q132 287 112 306 L112 324 Q134 318 158 310 Z"
+        fill={night?"rgba(220,230,255,0.85)":"rgba(180,190,220,0.38)"} filter={night?"url(#g8)":undefined}/>
+      <ellipse cx="130" cy="305" rx="12" ry="8" fill="white" opacity={night?0.9:0.45}/>
+      {night&&<ellipse cx="130" cy="305" rx="24" ry="17" fill="rgba(200,220,255,0.38)" filter="url(#g18)"/>}
+
+      {/* wheels */}
+      {[220,780].map(cx=>(
+        <g key={cx}>
+          <ellipse cx={cx} cy="430" rx="68" ry="26" fill="#0a0a0c"/>
+          <ellipse cx={cx} cy="430" rx="64" ry="22" fill="#0d0d10" stroke="rgba(255,255,255,0.04)" strokeWidth="1"/>
+          <ellipse cx={cx} cy="430" rx="44" ry="16" fill="#141418" stroke="rgba(255,255,255,0.07)" strokeWidth="1"/>
+          <ellipse cx={cx} cy="430" rx="18" ry="7"  fill="#1a1a1f" stroke={`rgba(200,240,58,${ri*0.38})`} strokeWidth="0.8"/>
+          {[0,72,144,216,288].map((a,si)=>{
+            const rad=a*Math.PI/180;
+            return <line key={si}
+              x1={cx+18*Math.cos(rad)} y1={430+7*Math.sin(rad)}
+              x2={cx+40*Math.cos(rad)} y2={430+15*Math.sin(rad)}
+              stroke={`rgba(200,240,58,${ri*0.32})`} strokeWidth="1.5"/>;
+          })}
+          <path d={`M ${cx-20} ${430-12} Q ${cx} ${430-20} ${cx+20} ${430-12}`} stroke="rgba(255,255,255,0.1)" strokeWidth="1" fill="none"/>
+        </g>
+      ))}
+
+      {/* skirt */}
+      <path d="M160 390 L840 390 L850 408 L150 408 Z" fill="#0c0c10"/>
+      <line x1="160" y1="390" x2="840" y2="390" stroke="rgba(200,240,58,0.07)" strokeWidth="0.5"/>
+
+      {/* ambient body glow */}
+      {ri>0.3&&<ellipse cx="500" cy="365" rx="348" ry="19" fill={`rgba(200,240,58,${ri*0.07})`} filter="url(#g8)"/>}
+    </svg>
+  );
+}
+
+/* ─── CUSTOM CURSOR ─────────────────────────────────────────── */
+function Cursor() {
+  const mx = useMotionValue(-200);
+  const my = useMotionValue(-200);
+  const sx = useSpring(mx, { stiffness: 520, damping: 42 });
+  const sy = useSpring(my, { stiffness: 520, damping: 42 });
+  const tx = useSpring(mx, { stiffness: 80,  damping: 26 });
+  const ty = useSpring(my, { stiffness: 80,  damping: 26 });
+  const [big, setBig] = useState(false);
+
+  useEffect(() => {
+    const mv = (e) => { mx.set(e.clientX); my.set(e.clientY); };
+    window.addEventListener("mousemove", mv);
+    const on  = () => setBig(true);
+    const off = () => setBig(false);
+    document.querySelectorAll("a,button,[data-cur]").forEach(el => {
+      el.addEventListener("mouseenter", on);
+      el.addEventListener("mouseleave", off);
+    });
+    return () => window.removeEventListener("mousemove", mv);
+  }, []);
+
+  return <>
+    <motion.div className="fixed top-0 left-0 pointer-events-none z-[9999] mix-blend-difference"
+      style={{ x: sx, y: sy, translateX:"-50%", translateY:"-50%" }}>
+      <motion.div animate={{ scale: big?2.4:1 }} transition={{ duration:0.2 }}
+        className="w-3 h-3 rounded-full bg-[#c8f03a]"/>
+    </motion.div>
+    <motion.div className="fixed top-0 left-0 pointer-events-none z-[9998]"
+      style={{ x: tx, y: ty, translateX:"-50%", translateY:"-50%" }}>
+      <motion.div animate={{ scale: big?1.4:1 }} transition={{ duration:0.3 }}
+        className="w-7 h-7 rounded-full border border-[#c8f03a]/35"/>
+    </motion.div>
+  </>;
+}
+
+/* ─── MARQUEE ───────────────────────────────────────────────── */
+function Marquee({ items, rev = false, spd = 32 }) {
+  return (
+    <div className="overflow-hidden border-y border-white/6 py-3 bg-[#0a0a0b]">
+      <motion.div className="flex whitespace-nowrap"
+        animate={{ x: rev ? ["0%","50%"] : ["0%","-50%"] }}
+        transition={{ duration: spd, repeat: Infinity, ease: "linear" }}>
+        {[...items,...items].map((t,i)=>(
+          <span key={i} className="inline-flex items-center gap-4 px-2">
+            <span className="dc font-bold text-[11px] tracking-[0.28em] uppercase text-white/22">{t}</span>
+            <span className="text-[#c8f03a]/38 text-xs">◆</span>
+          </span>
+        ))}
+      </motion.div>
+    </div>
+  );
+}
+
+/* ─── NAV ───────────────────────────────────────────────────── */
+function Nav({ scrolled }) {
+  const [open, setOpen] = useState(false);
+  const links = ["Services","Builds","Fleet","Lab","Contact"];
+  return <>
+    <motion.nav initial={{ opacity:0, y:-28 }} animate={{ opacity:1, y:0 }}
+      transition={{ duration:0.8, delay:0.4, ease:[0.16,1,0.3,1] }}
+      className={`fixed inset-x-0 top-0 z-[100] transition-all duration-600 ${scrolled?"bg-[#080809]/92 backdrop-blur-2xl border-b border-white/5":""}`}>
+      <div className="px-6 md:px-10 h-16 flex items-center justify-between max-w-[1600px] mx-auto">
+        <a href="#" data-cur className="flex items-center gap-2.5 group">
+          <div className="relative w-8 h-8">
+            <div className="absolute inset-0 bg-[#c8f03a] rounded-sm rotate-45 scale-75 group-hover:scale-100 transition-transform duration-300"/>
+            <svg className="absolute inset-0 w-full h-full" viewBox="0 0 32 32" fill="none">
+              <path d="M16 4L28 10V22L16 28L4 22V10L16 4Z" stroke="#080809" strokeWidth="1.5" fill="none"/>
+              <circle cx="16" cy="16" r="3" fill="#080809"/>
+            </svg>
+          </div>
+          <span className="dc font-bold tracking-[0.14em] text-sm uppercase">
+            <span className="text-white">OnSite</span><span className="text-[#c8f03a]">Decals</span>
+          </span>
+        </a>
+
+        <div className="hidden md:flex items-center gap-8">
+          {links.map(l=>(
+            <a key={l} href={`#${l.toLowerCase()}`} data-cur
+              className="db text-[11px] tracking-[0.22em] uppercase text-white/45 hover:text-white transition-colors duration-300 relative group">
+              {l}
+              <span className="absolute -bottom-0.5 left-0 w-0 h-px bg-[#c8f03a] group-hover:w-full transition-all duration-400"/>
+            </a>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-4">
+          <motion.a href="#contact" data-cur whileHover={{ scale:1.03 }} whileTap={{ scale:0.97 }}
+            className="hidden md:flex items-center gap-2 px-5 py-2.5 bg-[#c8f03a] text-black dc font-bold text-[11px] tracking-[0.2em] uppercase rounded-sm hover:brightness-110 transition-all">
+            Get a Quote
+            <svg width="9" height="9" viewBox="0 0 9 9" fill="none"><path d="M1 8L8 1M8 1H3M8 1V6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
+          </motion.a>
+          <button onClick={()=>setOpen(!open)} className="md:hidden text-white/55 hover:text-white p-1">
+            <div className="w-5 flex flex-col gap-1.5">
+              <motion.span animate={{ rotate:open?45:0, y:open?7:0 }} className="block h-px bg-current"/>
+              <motion.span animate={{ opacity:open?0:1 }} className="block h-px bg-current"/>
+              <motion.span animate={{ rotate:open?-45:0, y:open?-7:0 }} className="block h-px bg-current"/>
+            </div>
+          </button>
+        </div>
+      </div>
+    </motion.nav>
+
+    <AnimatePresence>
+      {open && (
+        <motion.div initial={{ opacity:0 }} animate={{ opacity:1 }} exit={{ opacity:0 }}
+          className="fixed inset-0 z-[90] bg-[#080809]/98 backdrop-blur-2xl flex flex-col items-start justify-end p-10 pb-16">
+          {links.map((l,i)=>(
+            <motion.a key={l} href={`#${l.toLowerCase()}`}
+              initial={{ opacity:0, x:-28 }} animate={{ opacity:1, x:0 }} transition={{ delay:i*0.07 }}
+              onClick={()=>setOpen(false)}
+              className="dc font-black text-5xl text-white/20 hover:text-white transition-colors py-1 uppercase tracking-tight">
+              {l}
+            </motion.a>
+          ))}
+          <motion.a href="#contact" initial={{ opacity:0 }} animate={{ opacity:1 }} transition={{ delay:0.42 }}
+            onClick={()=>setOpen(false)}
+            className="mt-8 px-8 py-3 bg-[#c8f03a] text-black dc font-bold tracking-[0.2em] text-sm uppercase rounded-sm">
+            Get a Quote
+          </motion.a>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  </>;
+}
+
+/* ─── HERO ──────────────────────────────────────────────────── */
+function Hero() {
+  const sref = useRef(null);
+  const { scrollYProgress } = useScroll({ target: sref, offset: ["start start","end start"] });
+  const hvy   = useTransform(scrollYProgress, [0,1], [0, -110]);
+  const hop   = useTransform(scrollYProgress, [0,0.7], [1, 0]);
+  const smxm  = useMotionValue(0);
+  const smym  = useMotionValue(0);
+  const smx   = useSpring(smxm, { stiffness:55, damping:24 });
+  const smy   = useSpring(smym, { stiffness:55, damping:24 });
+  const bgX   = useTransform(smx, [-1,1], [45, 55]);
+  const bgY   = useTransform(smy, [-1,1], [65, 75]);
+
+  const [flash, setFlash]   = useState(false);
+  const [ready, setReady]   = useState(false);
+  const [mxVal, setMxVal]   = useState(0);
+  const [myVal, setMyVal]   = useState(0);
+
+  useEffect(()=>{ setReady(true); },[]);
+
+  useEffect(()=>{
+    const id = setInterval(()=>{
+      setFlash(true);
+      setTimeout(()=>setFlash(false), 170);
+      setTimeout(()=>{ setFlash(true); setTimeout(()=>setFlash(false),155);},360);
+    },4200);
+    return ()=>clearInterval(id);
+  },[]);
+
+  const onMouse = useCallback((e)=>{
+    const r = sref.current?.getBoundingClientRect();
+    if (!r) return;
+    const nx = ((e.clientX - r.left)  / r.width  - 0.5)*2;
+    const ny = ((e.clientY - r.top)   / r.height - 0.5)*2;
+    smxm.set(nx); smym.set(ny);
+    setMxVal(nx); setMyVal(ny);
+  },[smxm,smym]);
+
+  const ri = 0.55 + mxVal * 0.28;
+
+  return (
+    <section ref={sref} className="relative h-screen flex flex-col justify-end overflow-hidden bg-[#080809]"
+      onMouseMove={onMouse} id="hero">
+
+      {/* bg layers */}
+      <div className="absolute inset-0 bg-[#080809]"/>
+      <motion.div className="absolute inset-0 pointer-events-none"
+        style={{ background: useTransform([bgX,bgY], ([x,y])=>`radial-gradient(ellipse 55% 50% at ${x}% ${y}%, rgba(200,240,58,0.07) 0%, transparent 65%)`) }}/>
+      <motion.div className="absolute inset-0 pointer-events-none"
+        animate={{ opacity:[0.35,0.65,0.35] }} transition={{ duration:5.5, repeat:Infinity, ease:"easeInOut" }}
+        style={{ background:"radial-gradient(ellipse 80% 40% at 50% 100%, rgba(8,12,8,1) 0%, transparent 70%)" }}/>
+
+      {/* stars */}
+      <svg className="absolute inset-0 w-full h-full opacity-35 pointer-events-none" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+        {STARS.map((s,i)=>(
+          <motion.circle key={i} cx={s.cx} cy={s.cy} r={s.r} fill="white"
+            animate={{ opacity:[0.08, s.maxOp, 0.08] }}
+            transition={{ duration:s.dur, repeat:Infinity, delay:s.delay, ease:"easeInOut" }}/>
+        ))}
+      </svg>
+
+      {/* flash scene wash */}
+      <AnimatePresence>
+        {flash && (
+          <motion.div initial={{ opacity:0 }} animate={{ opacity:1 }} exit={{ opacity:0 }}
+            transition={{ duration:0.04 }} className="absolute inset-0 pointer-events-none"
+            style={{ background:"radial-gradient(ellipse 55% 38% at 50% 28%, rgba(30,60,200,0.07) 0%, transparent 70%)" }}/>
+        )}
+      </AnimatePresence>
+
+      {/* vehicle */}
+      <motion.div style={{ y:hvy, opacity:hop }}
+        initial={{ opacity:0, y:55, scale:0.94 }}
+        animate={ready?{ opacity:1, y:0, scale:1 }:{}}
+        transition={{ duration:1.85, ease:[0.16,1,0.3,1], delay:0.75 }}
+        className="absolute inset-0 flex items-end justify-center pb-16 pointer-events-none">
+        <div className="w-full max-w-4xl px-4 h-[55vh]">
+          <Vehicle flash={flash} night={true} ri={ri} mx={mxVal} my={myVal}/>
+        </div>
+      </motion.div>
+
+      <div className="absolute inset-0 vignette pointer-events-none"/>
+      <div className="absolute bottom-0 inset-x-0 h-52 bg-gradient-to-t from-[#080809] to-transparent pointer-events-none"/>
+
+      {/* text */}
+      <div className="relative z-10 px-6 md:px-12 pb-16 max-w-[1600px] mx-auto w-full">
+        <motion.p initial={{ opacity:0, y:18 }} animate={{ opacity:1, y:0 }}
+          transition={{ delay:1.2, duration:0.8 }}
+          className="db text-[10px] tracking-[0.42em] uppercase text-[#c8f03a] mb-5 font-medium">
+          Houston, TX — Emergency Vehicle Graphics
+        </motion.p>
+        <div className="overflow-hidden mb-1">
+          <motion.h1 initial={{ y:"110%" }} animate={{ y:0 }}
+            transition={{ duration:1, ease:[0.16,1,0.3,1], delay:0.55 }}
+            className="dc font-black text-[clamp(3.8rem,12vw,11rem)] leading-[0.82] text-white uppercase">
+            TO REFLECT
+          </motion.h1>
+        </div>
+        <div className="overflow-hidden">
+          <motion.h1 initial={{ y:"110%" }} animate={{ y:0 }}
+            transition={{ duration:1, ease:[0.16,1,0.3,1], delay:0.68 }}
+            className="dc font-black italic text-[clamp(3.8rem,12vw,11rem)] leading-[0.82] text-[#c8f03a] uppercase">
+            AND SERVE
+          </motion.h1>
+        </div>
+        <motion.div initial={{ opacity:0, y:18 }} animate={{ opacity:1, y:0 }}
+          transition={{ delay:1.35, duration:0.8 }}
+          className="mt-6 flex flex-col sm:flex-row sm:items-end justify-between gap-6">
+          <p className="db text-white/38 text-sm leading-relaxed max-w-xs font-light">
+            Fleet graphics engineered for visibility.<br/>Built for the night. Seen when it matters.
+          </p>
+          <div className="flex items-center gap-5">
+            <motion.a href="#builds" data-cur whileHover={{ scale:1.03, boxShadow:"0 0 38px rgba(200,240,58,0.42)" }} whileTap={{ scale:0.97 }}
+              className="px-7 py-3.5 bg-[#c8f03a] text-black dc font-bold text-xs tracking-[0.22em] uppercase rounded-sm">
+              View Builds
+            </motion.a>
+            <a href="#lab" data-cur className="db text-xs tracking-[0.2em] uppercase text-white/30 hover:text-white transition-colors border-b border-white/12 pb-0.5">
+              Enter The Lab →
+            </a>
+          </div>
+        </motion.div>
+      </div>
+
+      {/* scroll indicator */}
+      <motion.div initial={{ opacity:0 }} animate={{ opacity:1 }} transition={{ delay:2.1 }}
+        className="absolute bottom-8 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 z-10">
+        <motion.div animate={{ y:[0,8,0] }} transition={{ duration:2, repeat:Infinity }}>
+          <svg width="16" height="24" viewBox="0 0 16 24" fill="none">
+            <rect x="1" y="1" width="14" height="22" rx="7" stroke="rgba(255,255,255,0.18)" strokeWidth="1.5"/>
+            <motion.rect x="6.5" y="4" width="3" height="6" rx="1.5" fill="#c8f03a"
+              animate={{ y:[0,8,0] }} transition={{ duration:2, repeat:Infinity }}/>
+          </svg>
+        </motion.div>
+        <span className="db text-[9px] tracking-[0.35em] uppercase text-white/18">Scroll</span>
+      </motion.div>
+
+      <motion.p initial={{ opacity:0 }} animate={{ opacity:1 }} transition={{ delay:2.6 }}
+        className="absolute bottom-8 right-8 db text-[9px] tracking-[0.3em] uppercase text-white/18 hidden md:block">
+        Move cursor · reflections respond
+      </motion.p>
+    </section>
+  );
+}
+
+/* ─── DAY / NIGHT SLIDER ────────────────────────────────────── */
+function DayNight() {
+  const [pos, setPos]       = useState(50);
+  const sliderRef           = useRef(null);
+  const dragging            = useRef(false);
+  const wrapRef             = useRef(null);
+  const inView              = useInView(wrapRef, { once:true, margin:"-18%" });
+
+  const clamp = (clientX) => {
+    const r = sliderRef.current?.getBoundingClientRect();
+    if (!r) return;
+    setPos(Math.max(2, Math.min(98, ((clientX-r.left)/r.width)*100)));
+  };
+
+  return (
+    <section ref={wrapRef} className="py-24 px-6 md:px-12 border-t border-white/5" id="compare">
+      <div className="max-w-[1600px] mx-auto">
+        <motion.div initial={{ opacity:0, y:38 }} animate={inView?{ opacity:1, y:0 }:{}}
+          transition={{ duration:0.9, ease:[0.16,1,0.3,1] }} className="mb-10">
+          <p className="db text-[10px] tracking-[0.42em] uppercase text-[#c8f03a] mb-3">Signature Interaction</p>
+          <h2 className="dc font-black text-[clamp(2.5rem,6vw,5.5rem)] leading-none text-white uppercase">
+            DAY<br/><span className="text-white/18">VS</span><br/><span className="text-[#c8f03a]">NIGHT</span>
+          </h2>
+          <p className="db text-white/32 text-sm mt-4 max-w-sm leading-relaxed">Drag the slider to reveal how reflective graphics transform visibility — from daylight to total darkness.</p>
+        </motion.div>
+
+        <motion.div initial={{ opacity:0, y:48 }} animate={inView?{ opacity:1, y:0 }:{}}
+          transition={{ duration:1, delay:0.18, ease:[0.16,1,0.3,1] }}
+          ref={sliderRef}
+          className="relative rounded-xl overflow-hidden cursor-ew-resize select-none border border-white/8"
+          style={{ aspectRatio:"21/9" }}
+          onMouseMove={(e)=>dragging.current&&clamp(e.clientX)}
+          onMouseDown={(e)=>{ dragging.current=true; clamp(e.clientX); }}
+          onMouseUp={()=>{ dragging.current=false; }}
+          onMouseLeave={()=>{ dragging.current=false; }}
+          onTouchMove={(e)=>clamp(e.touches[0].clientX)}
+          onTouchStart={(e)=>clamp(e.touches[0].clientX)}>
+
+          {/* night (base) */}
+          <div className="absolute inset-0 bg-[#05050a]">
+            <div className="absolute inset-0 flex items-center justify-center">
+              <div className="w-full h-full">
+                <Vehicle flash={true} night={true} ri={0.88} mx={0.3} my={0}/>
+              </div>
+            </div>
+            <div className="absolute inset-0 pointer-events-none"
+              style={{ background:"radial-gradient(ellipse 65% 55% at 50% 72%, rgba(200,240,58,0.07), transparent 70%)" }}/>
+          </div>
+
+          {/* day (clipped) */}
+          <div className="absolute inset-0 overflow-hidden" style={{ width:`${pos}%` }}>
+            <div className="absolute inset-0 bg-[#1a1e14]" style={{ width:sliderRef.current?.offsetWidth||"100vw" }}>
+              <div className="absolute inset-0 pointer-events-none"
+                style={{ background:"radial-gradient(ellipse 80% 65% at 50% 62%, rgba(195,210,175,0.14), transparent 70%)" }}/>
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="w-full h-full" style={{ minWidth: sliderRef.current?.offsetWidth||"80vw" }}>
+                  <Vehicle flash={false} night={false} ri={0.22} mx={0} my={0}/>
+                </div>
+              </div>
+              <div className="absolute top-5 left-5 db text-[10px] tracking-[0.35em] uppercase text-white/35">Daytime</div>
+            </div>
+          </div>
+
+          {/* divider */}
+          <div className="absolute top-0 bottom-0 w-px bg-white/85 pointer-events-none"
+            style={{ left:`${pos}%`, boxShadow:"0 0 14px 2px rgba(255,255,255,0.5)" }}>
+            <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-10 h-10 rounded-full bg-white flex items-center justify-center"
+              style={{ boxShadow:"0 0 18px 4px rgba(255,255,255,0.28)" }}>
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+                <path d="M5 3L1 9L5 15" stroke="#080809" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+                <path d="M13 3L17 9L13 15" stroke="#080809" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+              </svg>
+            </div>
+          </div>
+
+          <div className="absolute top-5 right-5 px-3 py-1.5 bg-[#080809]/75 backdrop-blur-md rounded-full border border-[#c8f03a]/28">
+            <span className="db text-[10px] tracking-[0.28em] uppercase text-[#c8f03a]">Nighttime</span>
+          </div>
+          <div className="absolute bottom-5 left-1/2 -translate-x-1/2 db text-[9px] tracking-[0.28em] uppercase text-white/25">Drag to compare</div>
+        </motion.div>
+
+        <motion.div initial={{ opacity:0 }} animate={inView?{ opacity:1 }:{}} transition={{ delay:0.45 }}
+          className="mt-5 flex items-center gap-4">
+          <span className="db text-[10px] tracking-[0.2em] uppercase text-white/28">
+            Slider at {Math.round(pos)}% — {pos < 50 ? "night reflectivity dominant" : "day visibility mode"}
+          </span>
+          <div className="flex-1 h-px bg-white/6"/>
+          <span className="db text-[10px] tracking-[0.28em] uppercase text-[#c8f03a]/55">
+            {pos<50?"◉ Night Mode":"○ Day Mode"}
+          </span>
+        </motion.div>
+      </div>
+    </section>
+  );
+}
+
+/* ─── BUILT FOR THE NIGHT ───────────────────────────────────── */
+function BuiltSection() {
+  const ref = useRef(null);
+  const { scrollYProgress } = useScroll({ target:ref, offset:["start end","end start"] });
+  const y1 = useTransform(scrollYProgress, [0,1], [70,-70]);
+  const y2 = useTransform(scrollYProgress, [0,1], [35,-110]);
+  const op = useTransform(scrollYProgress, [0,0.15,0.85,1], [0,1,1,0]);
+
+  const words  = ["BUILT","FOR","THE","NIGHT"];
+  const clrMap = ["text-white","text-white/55","text-white/25","text-[#c8f03a]"];
+
+  return (
+    <section ref={ref} className="relative py-40 overflow-hidden border-t border-white/5" id="services">
+      <motion.div style={{ opacity:op }} className="relative z-10 px-6 md:px-12 max-w-[1600px] mx-auto">
+        <motion.p initial={{ opacity:0, y:18 }} whileInView={{ opacity:1, y:0 }}
+          viewport={{ once:true }} className="db text-[10px] tracking-[0.45em] uppercase text-[#c8f03a] mb-6">
+          What we build
+        </motion.p>
+        <div className="mb-20">
+          {words.map((w,i)=>(
+            <div key={w} className="overflow-hidden">
+              <motion.div initial={{ y:"100%" }} whileInView={{ y:0 }} viewport={{ once:true }}
+                transition={{ duration:0.92, ease:[0.16,1,0.3,1], delay:i*0.08 }}
+                style={{ y: i%2===0 ? y1 : y2 }}
+                className={`dc font-black italic text-[clamp(5rem,16vw,15rem)] leading-[0.82] uppercase ${clrMap[i]}`}>
+                {w}
+              </motion.div>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid md:grid-cols-3 gap-0 border border-white/8">
+          {[
+            { n:"01", t:"Reflective Graphics", d:"OSHA-compliant, DOT-approved high-intensity reflective films. Engineered to return light at the source.", ft:"3M Diamond Grade™ · Avery T-8500 · Orafol Series 900" },
+            { n:"02", t:"Emergency Liveries",  d:"Complete vehicle identity systems for law enforcement, fire, and EMS — designed to command authority.",   ft:"Law Enforcement · Fire & Rescue · EMS · Municipal" },
+            { n:"03", t:"Fleet Programs",      d:"Multi-vehicle brand systems with documented specs, templates, and rapid turnaround at any scale.",         ft:"1 vehicle → 500 vehicles. Same precision." },
+          ].map((s,i)=>(
+            <motion.div key={i} initial={{ opacity:0, y:28 }} whileInView={{ opacity:1, y:0 }}
+              viewport={{ once:true }} transition={{ duration:0.7, delay:i*0.1 }}
+              whileHover={{ backgroundColor:"rgba(200,240,58,0.025)" }}
+              className={`p-8 md:p-10 border-r border-white/8 last:border-r-0 group cursor-pointer transition-colors duration-500`}
+              data-cur>
+              <div className="db font-mono text-[10px] tracking-[0.38em] uppercase text-[#c8f03a]/45 mb-5">{s.n}</div>
+              <h3 className="dc font-bold text-2xl text-white mb-4 group-hover:text-[#c8f03a] transition-colors duration-400 uppercase tracking-wide">{s.t}</h3>
+              <p className="db text-white/32 text-sm leading-relaxed mb-6">{s.d}</p>
+              <div className="db text-[10px] tracking-[0.2em] uppercase text-white/18 border-t border-white/8 pt-4">{s.ft}</div>
+            </motion.div>
+          ))}
+        </div>
+      </motion.div>
+    </section>
+  );
+}
+
+/* ─── FLEET SHOWCASE ────────────────────────────────────────── */
+const FLEET = {
+  "LAW ENFORCEMENT": [
+    { t:"Patrol SUV",    s:"High-visibility reflective livery",  a:"#c8f03a" },
+    { t:"Unmarked Unit", s:"Subtle badging & low-profile kit",   a:"#9999bb" },
+    { t:"K-9 Vehicle",   s:"Custom K-9 unit graphics system",    a:"#ff6b30" },
+    { t:"Command Unit",  s:"Incident command vehicle branding",   a:"#38b6ff" },
+  ],
+  "EMS": [
+    { t:"Type III Ambulance", s:"Star of Life + retroreflective", a:"#ff3b30" },
+    { t:"First Response",     s:"Rapid ID graphics system",       a:"#ff9500" },
+    { t:"Mobile ICU",         s:"Advanced life support unit",     a:"#ff2d55" },
+    { t:"QRV Unit",           s:"Quick Response Vehicle",         a:"#ff6b30" },
+  ],
+  "FIRE": [
+    { t:"Engine Company", s:"Chevron + NFPA 1901 compliance", a:"#ff3b30" },
+    { t:"Ladder Truck",   s:"Maximum visibility graphics",    a:"#ffd60a" },
+    { t:"Battalion Chief",s:"Command vehicle branding",       a:"#ff9500" },
+    { t:"Brush Truck",    s:"Wildland & interface graphics",  a:"#30d158" },
+  ],
+  "MUNICIPAL": [
+    { t:"Public Works",   s:"DOT-compliant fleet graphics",   a:"#ffd60a" },
+    { t:"Transit Auth.",  s:"System-wide brand identity",     a:"#38b6ff" },
+    { t:"Parks & Rec",    s:"Branded service vehicle fleet",  a:"#30d158" },
+    { t:"Utility Fleet",  s:"High-vis utility vehicle wrap",  a:"#ff9500" },
+  ],
+  "CUSTOM": [
+    { t:"Executive SUV",  s:"Bespoke corporate identity",     a:"#c8f03a" },
+    { t:"Racing Livery",  s:"Motorsport-inspired graphics",   a:"#ff2d55" },
+    { t:"Media Vehicle",  s:"Network & production branding",  a:"#38b6ff" },
+    { t:"Special Edition",s:"One-off custom commission",      a:"#bf5af2" },
+  ],
+};
+
+function Fleet() {
+  const cats = Object.keys(FLEET);
+  const [active, setActive] = useState(cats[0]);
+  const ref = useRef(null);
+  const inView = useInView(ref, { once:true, margin:"-14%" });
+
+  return (
+    <section ref={ref} className="py-24 border-t border-white/5 overflow-hidden" id="builds">
+      <div className="px-6 md:px-12 max-w-[1600px] mx-auto mb-10">
+        <motion.div initial={{ opacity:0, y:28 }} animate={inView?{ opacity:1, y:0 }:{}} transition={{ duration:0.9 }}>
+          <p className="db text-[10px] tracking-[0.42em] uppercase text-[#c8f03a] mb-3">Portfolio</p>
+          <h2 className="dc font-black text-[clamp(2.5rem,6vw,5.5rem)] leading-none text-white uppercase mb-8">
+            THE<br/>BUILDS
+          </h2>
+          <div className="flex gap-0 flex-wrap border border-white/8 w-fit">
+            {cats.map(c=>(
+              <button key={c} onClick={()=>setActive(c)} data-cur
+                className={`px-4 py-2.5 db text-[10px] tracking-[0.25em] uppercase transition-all duration-300 border-r border-white/8 last:border-r-0
+                  ${active===c?"bg-[#c8f03a] text-black font-semibold":"text-white/32 hover:text-white"}`}>
+                {c}
+              </button>
+            ))}
+          </div>
+        </motion.div>
+      </div>
+
+      <div className="flex gap-4 overflow-x-auto px-6 md:px-12 pb-4 sh">
+        <AnimatePresence mode="wait">
+          {FLEET[active].map((item,i)=>(
+            <motion.div key={`${active}-${i}`}
+              initial={{ opacity:0, y:38, scale:0.95 }}
+              animate={{ opacity:1, y:0, scale:1 }}
+              exit={{ opacity:0, scale:0.95 }}
+              transition={{ duration:0.5, delay:i*0.07 }}
+              whileHover={{ y:-6, transition:{ duration:0.3 } }}
+              className="flex-shrink-0 w-72 rounded-xl overflow-hidden border border-white/8 group cursor-pointer bg-[#0c0c10]"
+              data-cur>
+              <div className="h-48 relative overflow-hidden bg-[#080809]">
+                <div className="absolute inset-0 flex items-end justify-center pb-2">
+                  <div className="w-full h-44">
+                    <Vehicle flash={false} night={true} ri={0.42} mx={0} my={0}/>
+                  </div>
+                </div>
+                <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500"
+                  style={{ background:`radial-gradient(ellipse 80% 55% at 50% 82%, ${item.a}18, transparent)` }}/>
+                <div className="absolute bottom-0 inset-x-0 h-0.5" style={{ background:item.a, opacity:0.55 }}/>
+              </div>
+              <div className="p-5">
+                <div className="db text-[9px] tracking-[0.3em] uppercase mb-1" style={{ color:item.a }}>{active}</div>
+                <h3 className="dc font-bold text-lg text-white uppercase tracking-wide group-hover:text-[#c8f03a] transition-colors duration-300">{item.t}</h3>
+                <p className="db text-white/28 text-xs leading-relaxed mt-1">{item.s}</p>
+              </div>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+    </section>
+  );
+}
+
+/* ─── REFLECTION LAB ────────────────────────────────────────── */
+const MATS = [
+  { name:"Diamond Grade", grade:"DG3", spec:"3M™ Series 4000",   ra:"940 cd/lux/m²",   color:"#c8f03a" },
+  { name:"High Intensity", grade:"HI",  spec:"Orafol Series 900", ra:"250 cd/lux/m²",   color:"#38b6ff" },
+  { name:"Engineer Grade", grade:"EG",  spec:"Avery T-8500",      ra:"70 cd/lux/m²",    color:"#ff9500" },
+  { name:"Fluorescent",    grade:"FL",  spec:"3M™ Series 3900",   ra:"Day/Night dual",  color:"#ff2d55" },
+];
+const RI_MULT = { DG3:1, HI:0.68, EG:0.28, FL:0.55 };
+
+function Lab() {
+  const [mat,  setMat]    = useState(0);
+  const [intv, setIntv]   = useState(70);
+  const [night,setNight]  = useState(true);
+  const [flash,setFlash]  = useState(false);
+  const ref  = useRef(null);
+  const inV  = useInView(ref, { once:true, margin:"-10%" });
+  const m    = MATS[mat];
+  const ri   = (intv/100) * RI_MULT[m.grade];
+
+  return (
+    <section ref={ref} className="py-24 border-t border-white/5 relative overflow-hidden" id="lab">
+      <motion.div className="absolute inset-0 pointer-events-none"
+        animate={{ opacity:[0.28,0.58,0.28] }} transition={{ duration:4.5, repeat:Infinity }}
+        style={{ background:`radial-gradient(ellipse 48% 38% at 50% 62%, ${m.color}09, transparent)` }}/>
+
+      <div className="relative z-10 px-6 md:px-12 max-w-[1600px] mx-auto">
+        <motion.div initial={{ opacity:0, y:28 }} animate={inV?{ opacity:1, y:0 }:{}} transition={{ duration:0.9 }} className="mb-12">
+          <p className="db text-[10px] tracking-[0.42em] uppercase text-[#c8f03a] mb-3">Interactive</p>
+          <h2 className="dc font-black text-[clamp(2.5rem,6vw,5.5rem)] leading-none text-white uppercase">
+            THE<br/><span style={{ color:m.color }}>REFLECTION</span><br/>LAB
+          </h2>
+          <p className="db text-white/30 text-sm mt-4 max-w-md leading-relaxed">Simulate real lighting conditions and compare reflective material grades live.</p>
+        </motion.div>
+
+        <div className="grid lg:grid-cols-[1fr_340px] gap-5">
+          {/* viewport */}
+          <motion.div initial={{ opacity:0, y:38 }} animate={inV?{ opacity:1, y:0 }:{}} transition={{ duration:1, delay:0.1 }}
+            className="rounded-xl border border-white/8 overflow-hidden relative" style={{ minHeight:"360px", background:night?"#05050a":"#121810" }}>
+            <div className="absolute inset-0 pointer-events-none"
+              style={{ background:`radial-gradient(ellipse 78% 58% at 50% 82%, ${m.color}${Math.round(ri*14).toString(16).padStart(2,"0")}, transparent)` }}/>
+            <div className="absolute inset-0 flex items-end justify-center pb-3">
+              <div className="w-full h-[330px]">
+                <Vehicle flash={flash} night={night} ri={ri} mx={0.22} my={0}/>
+              </div>
+            </div>
+            <div className="absolute top-4 left-4 db">
+              <div className="text-[9px] tracking-[0.3em] uppercase text-white/28 mb-0.5">Material</div>
+              <div className="text-sm font-semibold text-white">{m.name}</div>
+              <div className="text-[9px] text-white/25 mt-0.5">{m.spec}</div>
+            </div>
+            <div className="absolute top-4 right-4 text-right db">
+              <div className="text-[9px] tracking-[0.3em] uppercase text-white/28 mb-0.5">RA Value</div>
+              <div className="text-sm font-semibold" style={{ color:m.color }}>{m.ra}</div>
+            </div>
+            <div className="absolute bottom-4 right-4 px-3 py-1.5 rounded-full border backdrop-blur-md db text-[9px] tracking-[0.28em] uppercase"
+              style={{ borderColor:`${m.color}38`, color:m.color, background:`${m.color}10` }}>
+              {night?"Night":"Day"} · {flash?"Flash On":"No Flash"}
+            </div>
+          </motion.div>
+
+          {/* controls */}
+          <motion.div initial={{ opacity:0, x:28 }} animate={inV?{ opacity:1, x:0 }:{}} transition={{ duration:0.9, delay:0.2 }}
+            className="flex flex-col gap-4">
+
+            {/* material picker */}
+            <div className="border border-white/8 rounded-xl p-5">
+              <div className="db text-[9px] tracking-[0.3em] uppercase text-white/28 mb-4">Material Grade</div>
+              <div className="flex flex-col gap-2">
+                {MATS.map((mt,i)=>(
+                  <button key={i} onClick={()=>setMat(i)} data-cur
+                    className="flex items-center justify-between p-3 rounded-lg border transition-all duration-300"
+                    style={mat===i?{ borderColor:`${mt.color}55`, background:`${mt.color}09` }:{ borderColor:"rgba(255,255,255,0.06)" }}>
+                    <div className="flex items-center gap-3">
+                      <div className="w-2 h-2 rounded-full transition-shadow duration-300"
+                        style={{ background:mt.color, boxShadow:mat===i?`0 0 8px ${mt.color}`:undefined }}/>
+                      <span className="db text-xs text-white">{mt.name}</span>
+                    </div>
+                    <span className="db text-[9px] tracking-widest uppercase" style={{ color:mt.color }}>{mt.grade}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* intensity */}
+            <div className="border border-white/8 rounded-xl p-5">
+              <div className="flex justify-between items-center mb-3">
+                <div className="db text-[9px] tracking-[0.3em] uppercase text-white/28">Light Intensity</div>
+                <div className="dc font-bold text-xl" style={{ color:m.color }}>{intv}%</div>
+              </div>
+              <input type="range" min="0" max="100" value={intv}
+                onChange={(e)=>setIntv(Number(e.target.value))} className="w-full"
+                style={{ background:`linear-gradient(to right, ${m.color} ${intv}%, rgba(255,255,255,0.08) ${intv}%)` }}/>
+            </div>
+
+            {/* toggles */}
+            <div className="border border-white/8 rounded-xl p-5 flex flex-col gap-4">
+              <div className="db text-[9px] tracking-[0.3em] uppercase text-white/28 mb-1">Environment</div>
+              {[{ l:"Night Mode", v:night, s:setNight },{ l:"Flash Active", v:flash, s:setFlash }].map(({ l,v,s })=>(
+                <div key={l} className="flex items-center justify-between">
+                  <span className="db text-xs text-white/55">{l}</span>
+                  <button onClick={()=>s(!v)} data-cur
+                    className={`relative w-10 h-5 rounded-full transition-all duration-300 ${v?"bg-[#c8f03a]":"bg-white/10"}`}>
+                    <motion.div animate={{ x:v?20:2 }} transition={{ type:"spring", stiffness:520, damping:36 }}
+                      className="absolute top-0.5 w-4 h-4 bg-[#080809] rounded-full"/>
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* spec */}
+            <div className="border rounded-xl p-5 db" style={{ borderColor:`${m.color}28`, background:`${m.color}06` }}>
+              <div className="text-[9px] tracking-[0.3em] uppercase mb-3" style={{ color:`${m.color}75` }}>Specification</div>
+              {[["Grade",m.grade],["Product",m.spec],["RA",m.ra],["Warranty","7–10 yr"]].map(([k,v])=>(
+                <div key={k} className="flex justify-between py-1.5 border-b border-white/5 last:border-b-0 text-xs">
+                  <span className="text-white/35">{k}</span>
+                  <span className="text-white/65" style={k==="Grade"?{ color:m.color }:{}}>{v}</span>
+                </div>
+              ))}
+            </div>
+          </motion.div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ─── STATS BAR ─────────────────────────────────────────────── */
+function Stats() {
+  const ref = useRef(null);
+  const inV = useInView(ref, { once:true });
+  return (
+    <section ref={ref} className="border-t border-b border-white/5 bg-[#0a0a0b]">
+      <div className="max-w-[1600px] mx-auto grid grid-cols-2 md:grid-cols-4">
+        {[["2,400+","Vehicles Wrapped"],["12 yrs","In Service"],["98%","Re-Order Rate"],["48 hr","Avg Turnaround"]].map(([n,l],i)=>(
+          <motion.div key={i} initial={{ opacity:0, y:18 }} animate={inV?{ opacity:1, y:0 }:{}}
+            transition={{ delay:i*0.1, duration:0.7 }}
+            className="py-10 px-8 border-r border-white/5 last:border-r-0 group hover:bg-white/2 transition-colors">
+            <div className="dc font-black text-[clamp(1.9rem,4vw,3.2rem)] text-white group-hover:text-[#c8f03a] transition-colors duration-300 leading-none">{n}</div>
+            <div className="db text-[10px] tracking-[0.28em] uppercase text-white/28 mt-2">{l}</div>
+          </motion.div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/* ─── PROCESS ───────────────────────────────────────────────── */
+function Process() {
+  return (
+    <section className="py-24 border-t border-white/5" id="fleet">
+      <div className="px-6 md:px-12 max-w-[1600px] mx-auto">
+        <motion.div initial={{ opacity:0, y:28 }} whileInView={{ opacity:1, y:0 }} viewport={{ once:true }} className="mb-14">
+          <p className="db text-[10px] tracking-[0.42em] uppercase text-[#c8f03a] mb-3">How it works</p>
+          <h2 className="dc font-black text-[clamp(2.5rem,6vw,5rem)] leading-none text-white uppercase">THE<br/>PROCESS.</h2>
+        </motion.div>
+        <div className="grid md:grid-cols-4 gap-0 border border-white/8">
+          {[
+            { n:"01", t:"Design Brief",    d:"Agency requirements, vehicle specs, and compliance reviewed. Digital mockups in 48 hours." },
+            { n:"02", t:"Material Spec",   d:"Correct reflective grade specified for your application. 3M, Avery, and Orafol certified." },
+            { n:"03", t:"Production",      d:"Precision-cut, plotted, and laminated in-house. Every panel checked before application." },
+            { n:"04", t:"Installation",    d:"Certified install team. Surface prep, heat application, post-heat forming. Perfect finish." },
+          ].map((s,i)=>(
+            <motion.div key={i} initial={{ opacity:0, y:18 }} whileInView={{ opacity:1, y:0 }}
+              viewport={{ once:true }} transition={{ delay:i*0.1 }}
+              whileHover={{ backgroundColor:"rgba(200,240,58,0.022)" }}
+              className="p-8 md:p-10 border-r border-white/8 last:border-r-0 group cursor-pointer transition-colors duration-500" data-cur>
+              <div className="db font-mono text-[10px] tracking-[0.38em] text-[#c8f03a]/42 mb-6">{s.n}</div>
+              <div className="w-8 h-px bg-[#c8f03a]/28 mb-6 group-hover:w-14 transition-all duration-500"/>
+              <h4 className="dc font-bold text-xl text-white mb-4 uppercase tracking-wide group-hover:text-[#c8f03a] transition-colors duration-400">{s.t}</h4>
+              <p className="db text-white/28 text-sm leading-relaxed">{s.d}</p>
+            </motion.div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ─── PARTNERS ──────────────────────────────────────────────── */
+function Partners() {
+  const items = ["3M Preferred","Avery Dennison","Orafol","XPEL","Hexis","Arlon","Llumar","SunTek","Contra Vision","Mactac"];
+  return (
+    <section className="border-t border-white/5 py-20">
+      <div className="px-6 md:px-12 max-w-[1600px] mx-auto mb-10">
+        <motion.div initial={{ opacity:0, y:18 }} whileInView={{ opacity:1, y:0 }} viewport={{ once:true }}>
+          <p className="db text-[10px] tracking-[0.42em] uppercase text-[#c8f03a] mb-2">Certified Materials</p>
+          <h2 className="dc font-black text-[clamp(2rem,4vw,3.5rem)] leading-none text-white uppercase">Supplier<br/>Network</h2>
+        </motion.div>
+      </div>
+      <Marquee items={items} spd={28}/>
+      <div className="mt-1"/>
+      <Marquee items={[...items].reverse()} rev spd={24}/>
+    </section>
+  );
+}
+
+/* ─── FINAL CTA ─────────────────────────────────────────────── */
+function CTA() {
+  const ref = useRef(null);
+  const { scrollYProgress } = useScroll({ target:ref, offset:["start end","end start"] });
+  const vy  = useTransform(scrollYProgress, [0,1], [75,-55]);
+  const top = useTransform(scrollYProgress, [0,1], [0.5,1.2]);
+  const op  = useTransform(scrollYProgress, [0,0.25,0.75,1], [0,1,1,0.55]);
+
+  return (
+    <section ref={ref} className="relative min-h-screen flex flex-col items-center justify-center overflow-hidden border-t border-white/5 py-32" id="contact">
+      <div className="absolute inset-0 bg-[#080809]"/>
+      <motion.div style={{ scale:top, opacity:0.55 }} className="absolute inset-0 pointer-events-none">
+        <motion.div animate={{ opacity:[0.28,0.65,0.28] }} transition={{ duration:5.5, repeat:Infinity }}
+          className="absolute inset-0"
+          style={{ background:"radial-gradient(ellipse 58% 48% at 50% 72%, rgba(200,240,58,0.13), transparent 70%)" }}/>
+      </motion.div>
+
+      {/* approaching vehicle */}
+      <motion.div style={{ y:vy }} className="absolute inset-0 flex items-end justify-center pb-8 pointer-events-none"
+        initial={{ opacity:0, scale:0.84 }} whileInView={{ opacity:1, scale:1 }}
+        viewport={{ once:true }} transition={{ duration:1.6, ease:[0.16,1,0.3,1] }}>
+        <div className="w-full max-w-3xl h-[50vh] px-6">
+          <Vehicle flash={true} night={true} ri={0.92} mx={0.12} my={0}/>
+        </div>
+      </motion.div>
+
+      <div className="absolute bottom-0 inset-x-0 h-64 bg-gradient-to-t from-[#080809] to-transparent pointer-events-none"/>
+      <div className="absolute inset-0 vignette pointer-events-none"/>
+
+      <motion.div style={{ opacity:op }} className="relative z-10 text-center px-6 max-w-[900px]">
+        <motion.p initial={{ opacity:0, y:18 }} whileInView={{ opacity:1, y:0 }} viewport={{ once:true }}
+          className="db text-[10px] tracking-[0.52em] uppercase text-[#c8f03a] mb-8">
+          OnSite Decals — Houston, TX
+        </motion.p>
+        <div className="overflow-hidden mb-1">
+          <motion.h2 initial={{ y:"110%" }} whileInView={{ y:0 }} viewport={{ once:true }}
+            transition={{ duration:1.1, ease:[0.16,1,0.3,1] }}
+            className="dc font-black text-[clamp(3.5rem,12vw,11rem)] leading-[0.82] text-white uppercase">
+            SEEN WHEN
+          </motion.h2>
+        </div>
+        <div className="overflow-hidden mb-12">
+          <motion.h2 initial={{ y:"110%" }} whileInView={{ y:0 }} viewport={{ once:true }}
+            transition={{ duration:1.1, ease:[0.16,1,0.3,1], delay:0.1 }}
+            className="dc font-black italic text-[clamp(3.5rem,12vw,11rem)] leading-[0.82] text-[#c8f03a] uppercase">
+            IT MATTERS.
+          </motion.h2>
+        </div>
+        <motion.div initial={{ opacity:0, y:28 }} whileInView={{ opacity:1, y:0 }}
+          viewport={{ once:true }} transition={{ delay:0.4, duration:0.9 }}
+          className="flex flex-col sm:flex-row items-center justify-center gap-4">
+          <motion.a href="mailto:hello@onsitedecals.com" data-cur
+            whileHover={{ scale:1.04 }} whileTap={{ scale:0.97 }}
+            className="px-9 py-4 bg-[#c8f03a] text-black dc font-bold text-sm tracking-[0.22em] uppercase rounded-sm"
+            style={{ animation:"pulse-glow 3s ease-in-out infinite" }}>
+            Start Your Fleet
+          </motion.a>
+          <motion.a href="#builds" data-cur whileHover={{ scale:1.03 }}
+            className="px-9 py-4 border border-white/14 text-white dc font-bold text-sm tracking-[0.22em] uppercase rounded-sm hover:border-white/38 hover:bg-white/4 transition-all duration-300">
+            View Builds
+          </motion.a>
+        </motion.div>
+        <motion.div initial={{ opacity:0 }} whileInView={{ opacity:1 }} viewport={{ once:true }} transition={{ delay:0.7 }}
+          className="mt-10 flex items-center justify-center gap-8 db text-[10px] tracking-[0.3em] uppercase text-white/18 flex-wrap">
+          <a href="tel:+17135550190" className="hover:text-white/55 transition-colors">(713) 555-0190</a>
+          <span className="text-[#c8f03a]/30">◆</span>
+          <a href="mailto:hello@onsitedecals.com" className="hover:text-white/55 transition-colors">hello@onsitedecals.com</a>
+          <span className="text-[#c8f03a]/30">◆</span>
+          <span>Houston, TX</span>
+        </motion.div>
+      </motion.div>
+    </section>
+  );
+}
+
+/* ─── FOOTER ────────────────────────────────────────────────── */
+function Footer() {
+  return (
+    <footer className="border-t border-white/6 bg-[#060607]">
+      <div className="px-6 md:px-12 py-10 max-w-[1600px] mx-auto flex flex-col md:flex-row items-start md:items-center justify-between gap-8">
+        <div className="flex items-center gap-3">
+          <div className="w-7 h-7 bg-[#c8f03a] rounded-sm flex items-center justify-center">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path d="M8 1L15 5V11L8 15L1 11V5L8 1Z" stroke="#080809" strokeWidth="1.5" fill="none"/>
+              <circle cx="8" cy="8" r="2" fill="#080809"/>
+            </svg>
+          </div>
+          <span className="dc font-bold tracking-[0.14em] text-sm uppercase">
+            <span className="text-white">OnSite</span><span className="text-[#c8f03a]">Decals</span>
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-6">
+          {["Services","Fleet","Lab","Contact","Instagram","Facebook"].map(l=>(
+            <a key={l} href="#" className="db text-[10px] tracking-[0.25em] uppercase text-white/22 hover:text-[#c8f03a] transition-colors">{l}</a>
+          ))}
+        </div>
+        <p className="db text-[10px] tracking-[0.2em] uppercase text-white/14">© 2025 OnSiteDecals</p>
+      </div>
+    </footer>
+  );
+}
+
+/* ─── ROOT APP ──────────────────────────────────────────────── */
+export default function App() {
+  const [scrolled, setScrolled] = useState(false);
+  const { scrollY } = useScroll();
+
+  useEffect(()=>{
+    return scrollY.onChange(v => setScrolled(v > 38));
+  }, [scrollY]);
+
+  return (
+    <div className="bg-[#080809] text-white overflow-x-hidden" style={{ cursor:"none" }}>
+      <G/>
+      <div className="scanwrap"/>
+      <Cursor/>
+      <Nav scrolled={scrolled}/>
+      <main>
+        <Hero/>
+        <Marquee items={["To Reflect","And Serve","Engineered for Visibility","Built for the Night","Seen When It Matters","Houston TX","Emergency Vehicle Graphics","Fleet Graphics"]}/>
+        <DayNight/>
+        <BuiltSection/>
+        <Stats/>
+        <Fleet/>
+        <Lab/>
+        <Process/>
+        <Partners/>
+        <CTA/>
+      </main>
+      <Footer/>
+    </div>
+  );
+}
